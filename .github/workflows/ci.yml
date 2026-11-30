@@ -24,6 +24,13 @@ jobs:
         run: python3 --version && git --version
       - name: Byte-compile
         run: python3 -m compileall -q mod_browser tests
+      # Undefined names crash at run time and byte-compiling does not see them.
+      # A venv keeps this working on a self-hosted runner without sudo.
+      - name: ruff (undefined names, syntax errors)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ruff"
+          "$RUNNER_TEMP/ruff/bin/pip" install -q ruff==0.17.6
+          "$RUNNER_TEMP/ruff/bin/ruff" check .
       - name: Tests (HTTP API with a fake Server port, and the RCON adapter)
         run: python3 -m unittest discover -s tests -t . -v
 
