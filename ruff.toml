@@ -1,0 +1,4 @@
+# Undefined names and syntax errors only. Over 90 days these rules fired once
+# across the owner's repos, on a real crash; wider rule sets were all noise.
+[lint]
+select = ["E9", "F63", "F7", "F82"]
