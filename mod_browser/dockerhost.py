@@ -437,7 +437,9 @@ class DockerHost:
         while True:
             info = self._inspect(TEST_NAME) or {}
             state = info.get("State", {})
-            out = self._docker("logs", "--tail", "4000", TEST_NAME, timeout=60, check=False)
+            # The whole log, not a tail: mods can print thousands of lines in the seconds after Done
+            # (11,111 on 2026-12-01), which scrolled Done out of a 4,000-line tail and failed a good boot.
+            out = self._docker("logs", TEST_NAME, timeout=60, check=False)
             text = _COLOUR.sub("", out.stdout + out.stderr)
             if not state.get("Running"):
                 return BootResult(False, f"the test server exited {state.get('ExitCode')}: {_tail(text)}")

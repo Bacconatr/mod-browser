@@ -36,7 +36,7 @@ class FakeDocker:
         self.stop_exit = 0
         self.writes_saved = True
         self.boot_logs = "Done (12.345s)! For help, type \"help\"\n"
-        self.test_behaviour = "done"   # done | hang | exit
+        self.test_behaviour = "done"   # done | spam | hang | exit
         self.rm_fails = False
         self.players = "§6There are §c0§6 of a max of §c10§6 players online: "
 
@@ -81,7 +81,10 @@ class FakeDocker:
                 return Done(1, "", "No such container")
             if args[0] == "--since":
                 return Done(0, "".join(t for at, t in box["logs"].items() if at >= args[1]))
-            return Done(0, "".join(box["logs"].values()))
+            text = "".join(box["logs"].values())
+            if args[0] == "--tail":  # like docker: only the last N lines
+                text = "".join(text.splitlines(keepends=True)[-int(args[1]):])
+            return Done(0, text)
         if cmd == "run":
             name = args[args.index("--name") + 1]
             if "--rm" in args:
@@ -89,6 +92,8 @@ class FakeDocker:
             self.add(name, env=())
             self.boxes[name]["Labels"] = args[args.index("--label") + 1]
             text = {"done": "Loading\nERROR one\nDone (31.0s)! For help\n", "hang": "Loading mods...\n",
+                    # 2026-12-01: Create: Kontor logged 11,111 warnings in the seconds after Done.
+                    "spam": "Loading\nDone (31.0s)! For help\n" + "WARN Found ingredient with no items\n" * 11111,
                     "exit": "Exception in server tick loop\n"}[self.test_behaviour]
             self.boxes[name]["logs"] = {"now": text}
             if self.test_behaviour == "exit":
@@ -260,6 +265,15 @@ class TestBootTest(HostCase):
         self.assertIn("killed", result.reason)
         self.assertIn(["kill", TEST_NAME], self.docker.calls)
         self.assertTrue(self.host.test_cleanup())
+
+    def test_a_boot_that_logs_thousands_of_lines_after_done_still_passes(self):
+        # Batch 17 (Verdant Networks) booted in under a minute, then its Done scrolled past a
+        # 4,000-line tail before the first poll; the server was killed at 1200 s as "no Done".
+        manifest = self.make_manifest()
+        self.docker.test_behaviour = "spam"
+        result = self.host.test_boot(self.data / "pack", self.stage(), manifest, 60)
+        self.assertTrue(result.ok, result.reason)
+        self.assertNotIn(["kill", TEST_NAME], self.docker.calls)
 
     def test_cleanup_that_cannot_confirm_the_container_is_gone_says_so(self):
         manifest = self.make_manifest()
