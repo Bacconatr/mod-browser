@@ -60,6 +60,9 @@ This runs on the Internet-facing guest, so it holds as little as it can:
   connection Caddy reuses. At most 48 connections at once, 15 s idle timeout.
 - A broken pack is retried once per 30 s, not per request, and the last good
   list keeps being served. Route failures are logged to stderr with a traceback.
+- Every owner decision (approve, deny, override, remove, requeue, add) writes one
+  stderr line with the UTC time, the request id, the client address and the door
+  (`/admin` from the Internet, or `loopback` for the Discord cards).
 
 ## Layout
 

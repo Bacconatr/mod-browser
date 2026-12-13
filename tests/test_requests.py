@@ -8,12 +8,14 @@ behind its port.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import socket
 import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 from pathlib import Path
 
 from mod_browser.curseforge import CurseForgeCatalog
@@ -268,6 +270,23 @@ class DecisionTest(RequestsCase):
         self.assertEqual(self.act(rid, "approve")[0], 409)
         self.assertEqual(self.act(rid, "override", {"version": "abc"})[0], 409)
         self.assertEqual(self.act(99, "approve")[0], 404)
+
+
+    def test_each_decision_logs_when_what_from_where_and_which_door(self):
+        self.start()
+        rid = self.ask()[1]["request"]["id"]
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            url = self.public + f"/admin/api/requests/{rid}/approve"
+            self.assertEqual(self.call("POST", url, {}, {**self.owner(), "X-Forwarded-For": "198.51.100.7"})[0], 200)
+            self.assertEqual(self.act(rid, "remove", base="local")[0], 200)
+            self.call("POST", self.public + "/admin/api/requests",
+                      {"source": "modrinth", "id": PONDER[0], "version": PONDER[1]}, self.owner())
+            self.assertEqual(self.act(rid, "approve")[0], 409)  # refused: nothing was decided
+        lines = [line for line in err.getvalue().splitlines() if " decision " in line]
+        self.assertEqual(len(lines), 3, err.getvalue())
+        self.assertRegex(lines[0], rf"decision \d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\dZ approve request {rid} from 198\.51\.100\.7 via /admin$")
+        self.assertRegex(lines[1], rf"remove request {rid} from 127\.0\.0\.1 via loopback$")
+        self.assertRegex(lines[2], r"add request \d+ from 127\.0\.0\.1 via /admin$")
 
 
 class AdminAccessTest(RequestsCase):

@@ -218,18 +218,35 @@ class Req:
         return data
 
     @property
-    def client(self) -> str:
-        """Who is asking, for rate limits. Caddy runs beside this app and sets X-Forwarded-For; its
-        last entry is believed only when the connection itself comes from a trusted proxy address
-        (loopback unless MOD_BROWSER_TRUSTED_PROXIES says otherwise), so no one else can choose
-        their own identity. IPv6 clients are grouped by /64, so rotating the low bits buys nothing."""
+    def address(self) -> str:
+        """Who is asking. Caddy runs beside this app and sets X-Forwarded-For; its last entry is
+        believed only when the connection itself comes from a trusted proxy address (loopback
+        unless MOD_BROWSER_TRUSTED_PROXIES says otherwise), so no one else can choose their own
+        identity. Anything that is not an IP address comes back as "unknown"."""
         forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
         if forwarded and not is_trusted(self.peer):
             # Either a caller choosing its own identity (ignored), or the proxy is not where we think:
             # then every friend shares the proxy's address and one limit. Say so, once per peer.
             _warn_untrusted_once(self.peer)
-            return client_key(self.peer)
-        return client_key(forwarded) if forwarded else client_key(self.peer)
+            forwarded = ""
+        try:
+            return str(ipaddress.ip_address((forwarded or self.peer)[:64]))
+        except ValueError:
+            return "unknown"
+
+    @property
+    def client(self) -> str:
+        """The address, for rate limits. IPv6 clients are grouped by /64, so rotating the low bits buys nothing."""
+        return client_key(self.address)
+
+
+def _log_decision(req: Req, action: str, request_id: int) -> None:
+    """One line per owner decision, to stderr (the container log keeps it): when, what, from which
+    address, and through which door, since /admin is reachable from the Internet with the password
+    and the Discord cards come in over the loopback API."""
+    door = "/admin" if req.path.startswith("/admin/") else "loopback"
+    when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    sys.stderr.write(f"mod-browser: decision {when} {action} request {request_id} from {req.address} via {door}\n")
 
 
 DynamicRoute = tuple[str, "re.Pattern[str]", Callable[[Req], "Response"]]
@@ -433,7 +450,9 @@ class App:
         source, ident, version = (str(body.get(k) or "") for k in ("source", "id", "version"))
         if source not in SOURCES or not _ID.match(ident) or (version and not _ID.match(version)):
             raise Refused(400, "source and id are required")
-        return _json({"request": self.requests.intake.add_directly(source, ident, version or None).admin()}, 201)
+        made = self.requests.intake.add_directly(source, ident, version or None)
+        _log_decision(req, "add", made.id)
+        return _json({"request": made.admin()}, 201)
 
     def _owner_act(self, req: Req) -> Response:
         self._same_origin(req)
@@ -449,7 +468,9 @@ class App:
             if expected is not None and fingerprint(self.requests.queue.get(request_id).admin()) != expected:
                 raise Refused(409, "The request changed since it was checked; look at it again.",
                               {"fingerprint": self.requests.queue.get(request_id).admin()["fingerprint"]})
-            return self._owner_do(request_id, action, intake, body)
+            response = self._owner_do(request_id, action, intake, body)
+        _log_decision(req, action, request_id)
+        return response
 
     def _owner_do(self, request_id: int, action: str, intake: Intake, body: dict[str, Any]) -> Response:
         if action == "approve":
